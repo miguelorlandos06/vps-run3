@@ -2,6 +2,9 @@ name: upterm + aviso TG
 on:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   debug-session:
     runs-on: ubuntu-latest
@@ -16,18 +19,28 @@ jobs:
           detached: true
           limit-access-to-actor: false
           wait-timeout-minutes: 10
-      - name: Avisar cadena de conexion por Telegram
+      - name: Publicar cadena de conexion
         shell: bash
         env:
+          SSH_CMD: ${{ steps.upterm.outputs.ssh-command }}
           TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
           TG_GROUP_ID: ${{ secrets.TG_GROUP_ID }}
-          SSH_CMD: ${{ steps.upterm.outputs.ssh-command }}
         run: |
+          mkdir -p out
+          printf '%s\n' "$SSH_CMD" > out/ssh_command.txt
+          cat out/ssh_command.txt
           for i in 1 2 3; do
             curl -fsS -m 30 -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
               -H "Content-Type: application/json" \
               -d "{\"chat_id\": \"${TG_GROUP_ID}\", \"text\": \"[VM] sesion upterm lista: ${SSH_CMD}\"}" && break
             sleep 5
-          done
+          done || true
+      - name: Subir artefacto con la cadena
+        uses: actions/upload-artifact@v4
+        with:
+          name: vm-session
+          path: out/ssh_command.txt
+          retention-days: 1
+          if-no-files-found: error
       - name: Mantener el runner vivo
         run: sleep 20700
