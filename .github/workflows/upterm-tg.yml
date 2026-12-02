@@ -1,0 +1,33 @@
+name: upterm + aviso TG
+on:
+  workflow_dispatch:
+
+jobs:
+  debug-session:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Iniciar sesion upterm en segundo plano
+        id: upterm
+        uses: owenthereal/action-upterm@v2
+        timeout-minutes: 350
+        with:
+          detached: true
+          limit-access-to-actor: false
+          wait-timeout-minutes: 10
+      - name: Avisar cadena de conexion por Telegram
+        shell: bash
+        env:
+          TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
+          TG_GROUP_ID: ${{ secrets.TG_GROUP_ID }}
+          SSH_CMD: ${{ steps.upterm.outputs.ssh-command }}
+        run: |
+          for i in 1 2 3; do
+            curl -fsS -m 30 -X POST "https://api.telegram.org/bot${TG_BOT_TOKEN}/sendMessage" \
+              -H "Content-Type: application/json" \
+              -d "{\"chat_id\": \"${TG_GROUP_ID}\", \"text\": \"[VM] sesion upterm lista: ${SSH_CMD}\"}" && break
+            sleep 5
+          done
+      - name: Mantener el runner vivo
+        run: sleep 20700
