@@ -6,6 +6,9 @@ jobs:
   debug-session:
     runs-on: ubuntu-latest
     timeout-minutes: 360
+    env:
+      DISPLAY: ":99"
+      LIBGL_ALWAYS_SOFTWARE: "1"
     steps:
       - uses: actions/checkout@v4
 
@@ -15,8 +18,9 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+          ls -la /dev/kvm
 
-      # 2. Iniciar upterm detached (tu paso original)
+      # 2. Upterm en segundo plano (tu paso original)
       - name: Iniciar sesión upterm en segundo plano
         id: upterm
         uses: owenthereal/action-upterm@v2
@@ -26,58 +30,60 @@ jobs:
           limit-access-to-actor: false
           wait-timeout-minutes: 10
 
-      # 3. Instalar dependencias de VNC y el visor web
-      - name: Instalar Xvfb, x11vnc y noVNC
+      # 3. Dependencias: Xvfb, x11vnc, noVNC y openbox
+      - name: Instalar dependencias
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb x11vnc novnc websockify openbox
+          sudo apt-get install -y xvfb x11vnc novnc websockify openbox wget
 
-      # 4. Iniciar el display virtual y el gestor de ventanas
-      - name: Iniciar Xvfb y openbox
+      # 4. Levantar display virtual + VNC + noVNC (antes del emulador)
+      - name: Iniciar Xvfb, x11vnc y noVNC
         run: |
-          Xvfb :99 -screen 0 1280x720x24 &
+          Xvfb :99 -screen 0 1280x720x24 -nolisten tcp &
           sleep 2
+          export DISPLAY=:99
           openbox &
-          echo "DISPLAY=:99" >> $GITHUB_ENV
+          x11vnc -display :99 -forever -shared -rfbport 5900 -nopw -quiet &
+          sleep 1
+          websockify --web /usr/share/novnc 6080 localhost:5900 &
+          sleep 2
+          ss -ltnp | grep 6080 || (echo "❌ noVNC no está escuchando" && exit 1)
 
-      # 5. Levantar el emulador Android dentro del display virtual.
-      #    El script interno inicia VNC, noVNC y luego duerme para mantener el emulador vivo.
-      - name: Lanzar emulador Android y exponer VNC
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 34
-          arch: x86_64
-          # Sin -no-window para que la ventana exista en el display virtual :99
-          emulator-options: -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect
-          script: |
-            echo "Emulador listo. Iniciando servidores VNC..."
-            x11vnc -display :99 -forever -shared -rfbport 5900 -nopw &
-            websockify --web /usr/share/novnc 6080 localhost:5900 &
-            echo "VNC y noVNC activos. Manteniendo sesión abierta..."
-            sleep 20700
-
-      # 6. Exponer noVNC (puerto 6080) con Cloudflare Tunnel (Quick Tunnel)
-      - name: Iniciar Cloudflare Tunnel hacia noVNC
+      # 5. Cloudflare Tunnel hacia noVNC (antes de lanzar el emulador)
+      - name: Iniciar Cloudflare Tunnel
         run: |
-          # Descargar cloudflared
           wget -q https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb
           sudo dpkg -i cloudflared-linux-amd64.deb
-          # Iniciar túnel rápido y guardar log
-          cloudflared tunnel --url http://localhost:6080 > /tmp/cloudflared.log 2>&1 &
-          sleep 10
-          # Extraer la URL pública del log
-          TUNNEL_URL=$(grep -o 'https://[^ ]*\.trycloudflare\.com' /tmp/cloudflared.log | head -1)
+          cloudflared tunnel --url http://localhost:6080 --no-autoupdate > /tmp/cloudflared.log 2>&1 &
+          sleep 12
+          TUNNEL_URL=$(grep -oE 'https://[a-zA-Z0-9-]+\.trycloudflare\.com' /tmp/cloudflared.log | head -1)
+          if [ -z "$TUNNEL_URL" ]; then
+            echo "❌ No se pudo obtener la URL. Log:"
+            cat /tmp/cloudflared.log
+            exit 1
+          fi
           echo "TUNNEL_URL=$TUNNEL_URL" >> $GITHUB_ENV
-          echo "=== URL DE NOVNC (ÁBRELA EN EL MÓVIL) ==="
+          echo "=== URL noVNC (ábrela en el móvil) ==="
           echo "$TUNNEL_URL"
 
-      # 7. Mostrar el comando SSH de upterm al final
-      - name: Mostrar datos de conexión SSH
+      # 6. Mostrar datos de conexión SSH y URL pública
+      - name: Mostrar datos de conexión
         run: |
           echo "=== SSH COMMAND (UPTERM) ==="
           echo "${{ steps.upterm.outputs.ssh-command }}"
-          echo "=== FIN SSH ==="
+          echo "=== URL noVNC ==="
+          echo "${{ env.TUNNEL_URL }}"
 
-      # 8. Mantener el runner vivo (el paso del emulador ya duerme, pero por si acaso)
-      - name: Mantener el runner vivo
-        run: sleep 20700
+      # 7. Lanzar emulador Android (bloqueante, mantiene la sesión viva)
+      - name: Lanzar emulador Android
+        timeout-minutes: 345
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          DISPLAY: ":99"
+        with:
+          api-level: 34
+          arch: x86_64
+          emulator-options: -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect
+          script: |
+            echo "Emulador lanzado. Manteniendo sesión abierta 5h45m..."
+            sleep 20700
