@@ -30,7 +30,7 @@ jobs:
           limit-access-to-actor: false
           wait-timeout-minutes: 10
 
-      # 3. Dependencias (INCLUYE libpulse0 — sin esto el emulador no arranca)
+      # 3. Dependencias (libpulse0 es CLAVE para que arranque el emulador)
       - name: Instalar dependencias
         run: |
           sudo apt-get update
@@ -74,7 +74,7 @@ jobs:
           echo "=== URL noVNC ==="
           echo "${{ env.TUNNEL_URL }}"
 
-      # 7. Emulador Android (con libpulse0 ya debería arrancar)
+      # 7. Emulador Android (opciones válidas, sin -no-sound)
       - name: Lanzar emulador Android
         timeout-minutes: 345
         uses: reactivecircus/android-emulator-runner@v2
@@ -83,7 +83,7 @@ jobs:
         with:
           api-level: 34
           arch: x86_64
-          emulator-options: -no-snapshot -noaudio -no-boot-anim -no-sound -gpu swiftshader_indirect
+          emulator-options: -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect
           script: |
             adb devices
             echo "---"
